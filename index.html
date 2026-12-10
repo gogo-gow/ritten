@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>Ritregistratie</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a6cff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#1a1d21;--mut:#6b7280;--ac:#0a6cff;--acx:#fff;--bd:#e3e6ea;--dang:#d33;--ok:#1a8f4d;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111418;--card:#1b1f25;--tx:#e8eaed;--mut:#9aa3ae;--ac:#5b9dff;--acx:#0b1220;--bd:#2a3038;--dang:#ff6b6b;--ok:#4cc88a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111418;--card:#1b1f25;--tx:#e8eaed;--mut:#9aa3ae;--ac:#5b9dff;--acx:#0b1220;--bd:#2a3038;--dang:#ff6b6b;--ok:#4cc88a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:84px}
+main{max-width:560px;margin:0 auto;padding:12px}
+h1{font-size:1.3rem;margin:8px 0 12px}h2{font-size:1.05rem;margin:18px 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+input,select{width:100%;font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:11px}
+button{font:inherit;border:0;border-radius:8px;padding:11px 14px;background:var(--ac);color:var(--acx);font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ac);border:1px solid var(--bd);font-weight:500}
+button.dang{color:var(--dang)}button.big{width:100%;margin-top:14px;padding:14px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row>button{flex:0 0 auto}
+.mut{color:var(--mut);font-size:.88rem}.hint{color:var(--ok);font-size:.88rem;min-height:1.2em;margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{background:var(--card);color:var(--tx);border:1px solid var(--bd);font-weight:500;font-size:.85rem;padding:8px 10px}
+.top{display:flex;justify-content:space-between;gap:8px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--bd);padding-bottom:env(safe-area-inset-bottom,0px);z-index:5}
+nav button{flex:1;background:transparent;color:var(--mut);border-radius:0;padding:12px 4px;font-size:.8rem}
+nav button.on{color:var(--ac)}
+#toast{position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:.9rem;z-index:9;max-width:90%;display:none}
+.warn{border-color:var(--dang)}
+#sug{position:fixed;display:none;z-index:20;background:var(--card);border:1px solid var(--bd);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);overflow:hidden}
+#sug button{display:block;width:100%;text-align:left;background:transparent;color:var(--tx);border-radius:0;border-bottom:1px solid var(--bd);font-weight:400;font-size:.9rem;padding:10px}
+</style>
+</head>
+<body>
+<main id="m"></main>
+<nav id="nav"></nav>
+<div id="toast"></div>
+<script src="xlsx.full.min.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KEY="ritregistratie_v1";
+let S={vehicles:[],places:[],trips:[],lastBackup:null,lastVehicle:null};
+try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+let tab="rit",pending=null,armed=null,tt;
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const num=s=>parseFloat(String(s).replace(",","."));
+const r1=x=>Math.round(x*10)/10;
+const fmt=n=>Number(n).toLocaleString("nl-NL",{maximumFractionDigits:1});
+const dmy=s=>String(s).split("-").reverse().join("-");
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Opslaan mislukt: maak direct een backup")}}
+function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(tt);tt=setTimeout(()=>e.style.display="none",3200)}
+function sure(b,key,label){if(armed===key){armed=null;return true}armed=key;const o=b.textContent;b.textContent=label||"Zeker weten?";setTimeout(()=>{if(armed===key){armed=null;b.textContent=o}},4000);return false}
+
+const sorted=()=>S.trips.slice().sort((a,b)=>(b.date.localeCompare(a.date))||(b.ts-a.ts));
+function lastDist(f,t){const m=sorted().find(x=>x.fid===f&&x.tid===t);return m?m.dist:null}
+const veh=id=>S.vehicles.find(v=>v.id===id);
+
+function render(){
+  const tabs=[["rit","➕ Rit"],["ritten","📋 Ritten"],["beheer","🚗 Beheer"],["export","📤 Export"]];
+  $("#nav").innerHTML=tabs.map(t=>`<button data-a="tab" data-t="${t[0]}" class="${tab===t[0]?"on":""}">${t[1]}</button>`).join("");
+  $("#m").innerHTML=({rit:vRit,ritten:vRitten,beheer:vBeheer,export:vExport})[tab]();
+  if(tab==="rit"&&S.vehicles.length)upd();
+  if(tab==="export")updX();
+}
+
+function placeOpts(){return `<option value="">Kies locatie…</option>`+S.places.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join("")+`<option value="__new">➕ Nieuwe locatie…</option>`}
+function newLoc(k){return `<div id="nf-${k}" hidden><input id="nf-${k}-n" placeholder="Naam (bijv. Klant Jansen)" style="margin-top:6px"><input class="adr" autocomplete="off" id="nf-${k}-a" placeholder="Adres (straat, plaats)" style="margin-top:6px"></div>`}
+
+function vRit(){
+  if(!S.vehicles.length)return `<h1>Nieuwe rit</h1><div class="card"><p>Voeg eerst een voertuig toe.</p><button data-a="tab" data-t="beheer">Naar Beheer</button></div>`;
+  const lv=S.vehicles.some(v=>v.id===S.lastVehicle)?S.lastVehicle:S.vehicles[0].id;
+  const pairs={};S.trips.forEach(t=>{const k=t.fid+"|"+t.tid;(pairs[k]=pairs[k]||{f:t.fid,t:t.tid,n:0,fn:t.fromName,tn:t.toName,d:t.dist,ts:0}).n++;if(t.ts>=pairs[k].ts){pairs[k].ts=t.ts;pairs[k].d=t.dist}});
+  const top=Object.values(pairs).filter(p=>S.places.some(x=>x.id===p.f)&&S.places.some(x=>x.id===p.t)).sort((a,b)=>b.n-a.n).slice(0,6);
+  return `<h1>Nieuwe rit</h1>
+  ${top.length?`<h2>Veelgebruikte ritten</h2><div class="chips">${top.map(p=>`<button data-a="pick" data-f="${p.f}" data-t="${p.t}">${esc(p.fn)} → ${esc(p.tn)} · ${fmt(p.d)} km</button>`).join("")}</div>`:""}
+  <div class="card" style="margin-top:12px">
+  <label>Voertuig</label><select id="f-veh">${S.vehicles.map(v=>`<option value="${v.id}" ${v.id===lv?"selected":""}>${esc(v.name)}</option>`).join("")}</select>
+  <div class="mut" style="margin-top:4px">Huidige stand: <b id="odo"></b></div>
+  <label>Datum</label><input type="date" id="f-date" value="${today()}">
+  <label>Van</label><select id="f-from">${placeOpts()}</select>${newLoc("from")}
+  <div style="text-align:center;margin-top:8px"><button class="ghost" data-a="swap">⇅ Omdraaien</button></div>
+  <label>Naar</label><select id="f-to">${placeOpts()}</select>${newLoc("to")}
+  <label>Afstand (km)</label><input id="f-dist" inputmode="decimal" placeholder="bijv. 42,5" data-auto="">
+  <div class="hint" id="hint"></div>
+  <label>Doel</label><select id="f-purp"><option>Zakelijk</option><option>Privé</option></select>
+  <div class="mut" id="prev" style="margin-top:10px"></div>
+  <button class="big" data-a="saveTrip">Rit opslaan</button></div>`;
+}
+function upd(){
+  const v=veh($("#f-veh").value);$("#odo").textContent=v?fmt(v.odo)+" km":"";
+  for(const k of ["from","to"])$("#nf-"+k).hidden=$("#f-"+k).value!=="__new";
+  const f=$("#f-from").value,t=$("#f-to").value,d=$("#f-dist");let h="";
+  if(f&&t&&f!=="__new"&&t!=="__new"){
+    const a=lastDist(f,t),b=lastDist(t,f),c=a!=null?a:b;
+    if(c!=null){h=(a!=null?"Eerder gereden: ":"Terugrit van eerdere rit: ")+fmt(c)+" km";if(d.dataset.auto==="1"||d.value===""){d.value=String(c).replace(".",",");d.dataset.auto="1"}}
+    else{h="Nieuwe route: vul de afstand zelf in.";if(d.dataset.auto==="1"){d.value="";d.dataset.auto=""}}
+  }
+  $("#hint").textContent=h;
+  const x=num(d.value);$("#prev").textContent=(v&&x>0)?`Start ${fmt(v.odo)} → eind ${fmt(r1(v.odo+x))} km`:"";
+}
+function saveTrip(){
+  const v=veh($("#f-veh").value),date=$("#f-date").value,dist=num($("#f-dist").value);
+  if(!v)return toast("Kies een voertuig");if(!date)return toast("Kies een datum");
+  const sel={};
+  for(const k of ["from","to"]){const val=$("#f-"+k).value;
+    if(!val)return toast("Kies "+(k==="from"?"een beginlocatie":"een eindlocatie"));
+    if(val==="__new"&&!$("#nf-"+k+"-n").value.trim())return toast("Geef de nieuwe locatie een naam");sel[k]=val}
+  if(!(dist>0))return toast("Vul een afstand in");
+  const loc={};
+  for(const k of ["from","to"]){
+    if(sel[k]==="__new"){const n=$("#nf-"+k+"-n").value.trim(),a=$("#nf-"+k+"-a").value.trim();
+      const ex=S.places.find(p=>p.name===n&&p.addr===(a||n));
+      if(ex)loc[k]=ex;else{loc[k]={id:uid(),name:n,addr:a||n};S.places.push(loc[k])}}
+    else loc[k]=S.places.find(p=>p.id===sel[k])}
+  const start=v.odo,end=r1(start+dist);
+  S.trips.push({id:uid(),ts:Date.now(),date,vid:v.id,vname:v.name,fid:loc.from.id,tid:loc.to.id,fromName:loc.from.name,toName:loc.to.name,from:loc.from.addr,to:loc.to.addr,start,end,dist:r1(dist),purp:$("#f-purp").value});
+  v.odo=end;S.lastVehicle=v.id;save();toast("Rit opgeslagen. Nieuwe stand: "+fmt(end)+" km");render();
+}
+
+function vRitten(){
+  const l=sorted();
+  return `<h1>Ritten</h1><p class="mut">Een rit verwijderen past de kilometerstand van het voertuig niet aan. Corrigeer die zo nodig bij Beheer.</p>`+
+  (l.length?l.map(t=>t.id===editId?editForm(t):`<div class="card"><div class="top"><b>${dmy(t.date)}</b><span>${esc(t.vname)}</span></div><div>${esc(t.fromName)} → ${esc(t.toName)}</div><div class="mut">${fmt(t.dist)} km · ${fmt(t.start)} → ${fmt(t.end)} · ${esc(t.purp)}</div><div class="row" style="margin-top:8px"><button class="ghost" data-a="editTrip" data-id="${t.id}">Bewerken</button><button class="ghost dang" data-a="delTrip" data-id="${t.id}">Verwijderen</button></div></div>`).join(""):`<div class="card mut">Nog geen ritten.</div>`);
+}
+
+let editId=null;
+function editForm(t){
+  const po=(sel,nm)=>(S.places.some(p=>p.id===sel)?"":`<option value="" selected>${esc(nm)} (niet meer in lijst)</option>`)+S.places.map(p=>`<option value="${p.id}" ${p.id===sel?"selected":""}>${esc(p.name)}</option>`).join("");
+  return `<div class="card"><b>Rit bewerken · ${esc(t.vname)}</b>
+  <label>Datum</label><input type="date" id="e-date" value="${t.date}">
+  <label>Van</label><select id="e-from">${po(t.fid,t.fromName)}</select>
+  <label>Naar</label><select id="e-to">${po(t.tid,t.toName)}</select>
+  <label>Start km-stand</label><input id="e-start" inputmode="decimal" value="${t.start}">
+  <label>Afstand (km)</label><input id="e-dist" inputmode="decimal" value="${t.dist}">
+  <label>Doel</label><select id="e-purp"><option ${t.purp==="Zakelijk"?"selected":""}>Zakelijk</option><option ${t.purp==="Privé"?"selected":""}>Privé</option></select>
+  <p class="mut">Eindstand wordt start + afstand. Is dit de laatste rit van het voertuig, dan wordt ook de huidige stand van het voertuig aangepast.</p>
+  <div class="row"><button data-a="saveEdit" data-id="${t.id}">Opslaan</button><button class="ghost" data-a="cancelEdit">Annuleren</button></div></div>`;
+}
+function saveEdit(id){
+  const t=S.trips.find(x=>x.id===id),date=$("#e-date").value,s=num($("#e-start").value),d=num($("#e-dist").value);
+  if(!date||!(s>=0)||!(d>0))return toast("Controleer datum, start en afstand");
+  const v=veh(t.vid),wasLast=v&&v.odo===t.end;
+  const f=S.places.find(p=>p.id===$("#e-from").value),o=S.places.find(p=>p.id===$("#e-to").value);
+  if(f){t.fid=f.id;t.fromName=f.name;t.from=f.addr}
+  if(o){t.tid=o.id;t.toName=o.name;t.to=o.addr}
+  t.date=date;t.start=s;t.dist=r1(d);t.end=r1(s+d);t.purp=$("#e-purp").value;
+  if(wasLast)v.odo=t.end;
+  editId=null;save();toast("Rit bijgewerkt");render();
+}
+function vBeheer(){
+  return `<h1>Voertuigen</h1>`+S.vehicles.map(v=>`<div class="card"><div class="top"><b>${esc(v.name)}</b><span>${fmt(v.odo)} km</span></div>
+  <label>Kilometerstand bijwerken (volgende rit gaat hiervan uit)</label><div class="row"><input id="o-${v.id}" inputmode="decimal" placeholder="Nieuwe stand"><button data-a="setOdo" data-id="${v.id}">Bijwerken</button></div>
+  <div style="margin-top:10px"><button class="ghost dang" data-a="delVeh" data-id="${v.id}">Voertuig verwijderen</button></div></div>`).join("")+
+  `<div class="card"><b>Voertuig toevoegen</b><label>Naam</label><input id="av-n" placeholder="bijv. Auto of Motor"><label>Huidige kilometerstand</label><input id="av-o" inputmode="decimal" placeholder="bijv. 45230"><button class="big" data-a="addVeh">Toevoegen</button></div>
+  <h1 style="margin-top:24px">Locaties</h1>`+S.places.map(p=>`<div class="card"><input id="pn-${p.id}" value="${esc(p.name)}" placeholder="Naam"><input class="adr" autocomplete="off" id="pa-${p.id}" value="${esc(p.addr)}" placeholder="Adres" style="margin-top:6px"><div class="row" style="margin-top:8px"><button data-a="savePlace" data-id="${p.id}">Opslaan</button><button class="ghost dang" data-a="delPlace" data-id="${p.id}">Verwijderen</button></div></div>`).join("")+
+  `<div class="card"><b>Locatie toevoegen</b><label>Naam</label><input id="ap-n" placeholder="bijv. Thuis"><label>Adres</label><input class="adr" autocomplete="off" id="ap-a" placeholder="Straat 1, Plaats"><button class="big" data-a="addPlace">Toevoegen</button></div>
+  <label style="display:flex;gap:10px;align-items:flex-start;color:var(--tx);margin-top:14px"><input type="checkbox" id="s-lookup" style="width:auto;margin-top:4px" ${S.lookup===false?"":"checked"}><span>Adressen aanvullen via PDOK<br><span class="mut">Bij typen van een adres wordt de getypte tekst naar PDOK (Nederlandse overheid, alleen NL-adressen) gestuurd. Ritten en kilometerstanden niet.</span></span></label>
+  <p class="mut">Locaties kun je ook direct bij een nieuwe rit toevoegen. Aanpassen van een locatie wijzigt eerder opgeslagen ritten niet.</p>`;
+}
+
+function filtered(){
+  const f=$("#x-from").value,t=$("#x-to").value,v=$("#x-veh").value,p=$("#x-purp").value;
+  return S.trips.filter(x=>(!f||x.date>=f)&&(!t||x.date<=t)&&(!v||x.vid===v)&&(!p||x.purp===p)).sort((a,b)=>a.date.localeCompare(b.date)||a.ts-b.ts);
+}
+function vExport(){
+  const d=new Date(),first=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-01";
+  const since=S.trips.filter(t=>!S.lastBackup||t.ts>S.lastBackup).length;
+  return `<h1>Export naar Excel</h1><div class="card">
+  <div class="row"><div><label>Van</label><input type="date" id="x-from" value="${first}"></div><div><label>Tot en met</label><input type="date" id="x-to" value="${today()}"></div></div>
+  <label>Voertuig</label><select id="x-veh"><option value="">Alle voertuigen</option>${S.vehicles.map(v=>`<option value="${v.id}">${esc(v.name)}</option>`).join("")}</select>
+  <label>Doel</label><select id="x-purp"><option value="">Zakelijk en privé</option><option>Zakelijk</option><option>Privé</option></select>
+  <div class="mut" id="xinfo" style="margin-top:10px"></div>
+  <button class="big" data-a="export">Download Excel (.xlsx)</button></div>
+  <h1 style="margin-top:24px">Back-up</h1><div class="card ${since>0?"warn":""}">
+  <p class="mut" style="margin-top:0">Je gegevens staan alleen in de browser van deze telefoon. Maak regelmatig een back-up, want wissen van browsergegevens verwijdert alles.</p>
+  <p style="margin:0 0 8px">${S.lastBackup?"Laatste back-up: "+new Date(S.lastBackup).toLocaleString("nl-NL"):"Nog geen back-up gemaakt."} ${since>0?`<b>(${since} nieuwe ${since===1?"rit":"ritten"} sindsdien)</b>`:""}</p>
+  <button class="big" data-a="backup" style="margin-top:0">Back-up downloaden</button>
+  <label style="margin-top:16px">Back-up terugzetten</label><input type="file" id="rfile" accept=".json,application/json">
+  <div class="mut" id="rinfo" style="margin-top:8px"></div><button class="big" data-a="restore" id="rbtn" hidden>Vervang huidige data door back-up</button></div>`;
+}
+function updX(){const r=filtered(),s=r.reduce((a,t)=>a+t.dist,0);$("#xinfo").textContent=`${r.length} ${r.length===1?"rit":"ritten"} · ${fmt(r1(s))} km`}
+
+async function saveFile(name,data){
+  try{const blob=new Blob([data],{type:name.endsWith(".xlsx")?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/json"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast("Bestand gedownload");return true}
+  catch(e){toast("Downloaden mislukt");return false}
+}
+async function doExport(){
+  const rows=filtered();if(!rows.length)return toast("Geen ritten in deze selectie");
+  if(!window.XLSX)return toast("Excel-onderdeel niet geladen, herlaad de pagina");
+  const aoa=[["Datum","Beginadres","Eindadres","Start km-stand","Eind km-stand","Afstand (km)","Voertuig","Doel"]];
+  rows.forEach(t=>aoa.push([dmy(t.date),t.from,t.to,t.start,t.end,t.dist,t.vname,t.purp]));
+  aoa.push([]);aoa.push(["Totaal","","","","",r1(rows.reduce((a,t)=>a+t.dist,0)),"",""]);
+  const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:12},{wch:34},{wch:34},{wch:15},{wch:15},{wch:13},{wch:18},{wch:10}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Ritten");
+  await saveFile(`ritten_${$("#x-from").value||"begin"}_${$("#x-to").value||"einde"}.xlsx`,XLSX.write(wb,{bookType:"xlsx",type:"array"}));
+}
+async function doBackup(){
+  const ok=await saveFile(`ritten-backup-${today()}.json`,JSON.stringify({app:"ritregistratie",version:1,exported:new Date().toISOString(),data:S},null,1));
+  if(ok){S.lastBackup=Date.now();save();render()}
+}
+
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-a]");if(!b)return;const a=b.dataset.a,id=b.dataset.id;
+  if(a==="tab"){tab=b.dataset.t;editId=null;render();window.scrollTo(0,0)}
+  else if(a==="saveTrip")saveTrip();
+  else if(a==="swap"){const f=$("#f-from"),t=$("#f-to"),x=f.value;f.value=t.value;t.value=x;
+    const nf=[$("#nf-from-n").value,$("#nf-from-a").value];$("#nf-from-n").value=$("#nf-to-n").value;$("#nf-from-a").value=$("#nf-to-a").value;$("#nf-to-n").value=nf[0];$("#nf-to-a").value=nf[1];upd()}
+  else if(a==="pick"){$("#f-from").value=b.dataset.f;$("#f-to").value=b.dataset.t;$("#f-dist").dataset.auto="1";upd();window.scrollTo(0,document.body.scrollHeight)}
+  else if(a==="editTrip"){editId=id;render()}
+  else if(a==="cancelEdit"){editId=null;render()}
+  else if(a==="saveEdit")saveEdit(id);
+  else if(a==="delTrip"){if(sure(b,"t"+id)){S.trips=S.trips.filter(t=>t.id!==id);save();render()}}
+  else if(a==="addVeh"){const n=$("#av-n").value.trim(),o=num($("#av-o").value);if(!n)return toast("Geef het voertuig een naam");if(!(o>=0))return toast("Vul de kilometerstand in");S.vehicles.push({id:uid(),name:n,odo:o});save();render()}
+  else if(a==="setOdo"){const o=num($("#o-"+id).value);if(!(o>=0))return toast("Vul een geldige stand in");veh(id).odo=o;save();toast("Stand bijgewerkt");render()}
+  else if(a==="delVeh"){if(sure(b,"v"+id)){S.vehicles=S.vehicles.filter(v=>v.id!==id);save();render()}}
+  else if(a==="addPlace"){const n=$("#ap-n").value.trim(),ad=$("#ap-a").value.trim();if(!n)return toast("Geef de locatie een naam");S.places.push({id:uid(),name:n,addr:ad||n});save();render()}
+  else if(a==="savePlace"){const p=S.places.find(x=>x.id===id),n=$("#pn-"+id).value.trim();if(!n)return toast("Naam is verplicht");p.name=n;p.addr=$("#pa-"+id).value.trim()||n;save();toast("Locatie opgeslagen")}
+  else if(a==="delPlace"){if(sure(b,"p"+id)){S.places=S.places.filter(p=>p.id!==id);save();render()}}
+  else if(a==="export")doExport();
+  else if(a==="backup")doBackup();
+  else if(a==="restore"){if(pending&&sure(b,"restore","Zeker? Huidige data wordt vervangen")){S=Object.assign({vehicles:[],places:[],trips:[],lastBackup:null,lastVehicle:null},pending);pending=null;save();toast("Back-up teruggezet");render()}}
+});
+document.addEventListener("input",e=>{
+  if(e.target.id==="f-dist"){e.target.dataset.auto="";upd()}
+  else if(e.target.closest("#x-from,#x-to"))updX();
+});
+document.addEventListener("change",e=>{
+  const id=e.target.id;
+  if(id==="f-veh"||id==="f-from"||id==="f-to"||id==="f-date")upd();
+  else if(id&&id.startsWith("x-"))updX();
+  else if(id==="rfile"){
+    const f=e.target.files[0];if(!f)return;const info=$("#rinfo");
+    f.text().then(txt=>{
+      const j=JSON.parse(txt),d=j.data||j;
+      if(!Array.isArray(d.vehicles)||!Array.isArray(d.places)||!Array.isArray(d.trips))throw 0;
+      pending=d;info.textContent=`Back-up gevonden: ${d.trips.length} ritten, ${d.vehicles.length} voertuigen, ${d.places.length} locaties.`;$("#rbtn").hidden=false;
+    }).catch(()=>{pending=null;$("#rbtn").hidden=true;info.textContent="Dit bestand is geen geldige back-up."});
+  }
+});
+const sug=document.createElement("div");sug.id="sug";document.body.appendChild(sug);
+let sugT,sugIn=null,sugCtl;
+const hideSug=()=>{sug.style.display="none"};
+document.addEventListener("input",e=>{
+  if(!e.target.classList||!e.target.classList.contains("adr"))return;
+  clearTimeout(sugT);const q=e.target.value.trim();
+  if(S.lookup===false||q.length<3)return hideSug();
+  sugIn=e.target;sugT=setTimeout(()=>lookup(q,e.target),300);
+});
+async function lookup(q,inp){
+  try{if(sugCtl)sugCtl.abort();sugCtl=new AbortController();
+    const r=await fetch("https://api.pdok.nl/bzk/locatieserver/search/v3_1/suggest?rows=6&fq="+encodeURIComponent("type:(adres OR weg OR woonplaats)")+"&q="+encodeURIComponent(q),{signal:sugCtl.signal});
+    const d=((await r.json()).response||{}).docs||[];
+    if(!d.length||document.activeElement!==inp)return hideSug();
+    const b=inp.getBoundingClientRect();
+    sug.style.cssText=`display:block;left:${b.left}px;top:${b.bottom+2}px;width:${b.width}px`;
+    sug.innerHTML=d.map(x=>`<button type="button" data-a="sugpick">${esc(x.weergavenaam)}</button>`).join("");
+  }catch(e){if(e.name!=="AbortError")hideSug()}
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-a=sugpick]");
+  if(b&&sugIn){sugIn.value=b.textContent;hideSug();sugIn.focus()}
+  else if(!e.target.classList.contains("adr"))hideSug();
+});
+window.addEventListener("scroll",hideSug,true);
+document.addEventListener("change",e=>{if(e.target.id==="s-lookup"){S.lookup=e.target.checked;save();hideSug()}});
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+render();
+</script>
+</body>
+</html>
